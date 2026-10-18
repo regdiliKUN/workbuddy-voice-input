@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<title>WorkBuddy 语音输入 · 参考实现</title>
+<style>
+  :root{
+    --bg:#0d0f14; --panel:#151922; --panel-2:#1b202b; --line:#252c3a;
+    --text:#e7eaf1; --dim:#8b93a5; --accent:#7c8cff; --accent-2:#a78bfa;
+    --rec:#ff5d63; --ok:#3ecf8e; --warn:#f5a524; --err:#ff5d63;
+    --r:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 15% -10%, #1a2033 0%, var(--bg) 55%);
+    color:var(--text);
+    font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+    padding:28px 20px 60px;min-height:100vh;
+  }
+  .wrap{max-width:1080px;margin:0 auto}
+  header{margin-bottom:22px}
+  h1{font-size:21px;margin:0 0 6px;letter-spacing:.2px}
+  h1 span{color:var(--accent)}
+  .sub{color:var(--dim);font-size:13px;margin:0}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+  .chip{font-size:12px;color:var(--dim);background:var(--panel);border:1px solid var(--line);
+    padding:5px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:6px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);flex:none}
+  .dot.ok{background:var(--ok);box-shadow:0 0 8px rgba(62,207,142,.6)}
+  .dot.bad{background:var(--err)}
+  .dot.warn{background:var(--warn)}
+  .grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px;align-items:start}
+  @media (max-width:860px){ .grid{grid-template-columns:1fr} }
+  .card{background:linear-gradient(180deg,var(--panel) 0%, #12161e 100%);
+    border:1px solid var(--line);border-radius:var(--r);padding:18px}
+  .card h2{font-size:13px;margin:0 0 12px;color:var(--dim);font-weight:600;letter-spacing:.6px;text-transform:uppercase}
+  textarea{width:100%;min-height:132px;resize:vertical;background:var(--panel-2);color:var(--text);
+    border:1px solid var(--line);border-radius:12px;padding:14px;font:inherit;line-height:1.7;outline:none;transition:border-color .18s}
+  textarea:focus{border-color:#3d4a68;box-shadow:0 0 0 3px rgba(124,140,255,.12)}
+  textarea::placeholder{color:#5b6377}
+  .live{min-height:26px;margin:10px 2px 0;font-size:14px;color:var(--accent-2);
+    font-style:italic;opacity:.95;transition:opacity .2s;word-break:break-word}
+  .live:empty{opacity:0}
+  .live:not(:empty)::after{content:"";display:inline-block;width:2px;height:1em;background:var(--accent-2);
+    margin-left:2px;vertical-align:-2px;animation:blink 1s steps(2) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .controls{display:flex;align-items:center;gap:16px;margin-top:16px;flex-wrap:wrap}
+  .mic{position:relative;width:64px;height:64px;flex:none;border:0;border-radius:50%;cursor:pointer;
+    background:linear-gradient(145deg,var(--accent) 0%, #5b6cf0 60%, #4a58d6 100%);
+    color:#fff;display:grid;place-items:center;touch-action:manipulation;
+    -webkit-tap-highlight-color:transparent;user-select:none;
+    box-shadow:0 8px 24px -6px rgba(124,140,255,.6);
+    transition:transform .12s ease, box-shadow .2s, background .25s}
+  .mic:active{transform:scale(.94)}
+  .mic:focus-visible{outline:2px solid #fff;outline-offset:3px}
+  .mic[data-phase="recording"]{background:linear-gradient(145deg,#ff6b70,#e03d44);box-shadow:0 8px 24px -6px rgba(255,93,99,.65)}
+  .mic[data-phase="recording"]::after{content:"";position:absolute;inset:-6px;border-radius:50%;
+    border:2px solid rgba(255,93,99,.5);animation:pulse 1.6s ease-out infinite}
+  @keyframes pulse{0%{transform:scale(.9);opacity:.9}100%{transform:scale(1.35);opacity:0}}
+  .mic[data-phase="requesting"],.mic[data-phase="finalizing"]{opacity:.65;pointer-events:none}
+  .mic svg{width:26px;height:26px;pointer-events:none}
+  .mic .stop-ico{display:none}
+  .mic[data-phase="recording"] .mic-ico{display:none}
+  .mic[data-phase="recording"] .stop-ico{display:block}
+  .meta{flex:1;min-width:180px}
+  .status{font-size:14px;font-weight:600;margin-bottom:4px;display:flex;align-items:center;gap:8px}
+  .status .k{font-size:12px;color:var(--dim);font-weight:400;font-variant-numeric:tabular-nums}
+  .meter{height:6px;border-radius:99px;background:#232a38;overflow:hidden;margin-top:8px}
+  .meter i{display:block;height:100%;width:100%;transform-origin:left center;transform:scaleX(0);
+    background:linear-gradient(90deg,var(--ok),#8ee6b8);transition:transform .06s linear;border-radius:99px}
+  .meter.rec i{background:linear-gradient(90deg,#ffb020,var(--rec))}
+  .banner{display:none;margin-top:16px;border-radius:12px;padding:12px 14px;font-size:13.5px;border:1px solid;line-height:1.6}
+  .banner.show{display:block}
+  .banner.err{background:rgba(255,93,99,.09);border-color:rgba(255,93,99,.35);color:#ffc9cb}
+  .banner.warn{background:rgba(245,165,36,.09);border-color:rgba(245,165,36,.35);color:#ffdfa8}
+  .banner.info{background:rgba(124,140,255,.09);border-color:rgba(124,140,255,.35);color:#cfd6ff}
+  .banner b{display:block;margin-bottom:2px;font-size:14px}
+  .banner .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .banner button{background:rgba(255,255,255,.09);color:inherit;border:1px solid rgba(255,255,255,.16);
+    border-radius:8px;padding:6px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+  .banner button:hover{background:rgba(255,255,255,.15)}
+  .phases{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+  .phases li{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--dim);
+    padding:7px 10px;border-radius:9px;border:1px solid transparent;transition:.18s}
+  .phases li .idx{font-size:11px;width:18px;color:#4d5567;font-variant-numeric:tabular-nums}
+  .phases li.on{background:rgba(124,140,255,.1);border-color:rgba(124,140,255,.3);color:#dfe3ff}
+  .phases li.on .idx{color:var(--accent)}
+  .log{margin:0;padding:0;list-style:none;max-height:210px;overflow:auto;font-size:12px;
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+  .log li{display:flex;gap:8px;padding:3px 0;color:#98a1b4;border-bottom:1px dashed rgba(255,255,255,.045)}
+  .log li time{color:#4f5768;flex:none}
+  .segs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:150px;overflow:auto}
+  .segs li{font-size:13px;background:var(--panel-2);border:1px solid var(--line);border-radius:9px;padding:7px 10px;
+    color:#c8cede;word-break:break-word}
+  .segs li .n{color:#4f5768;font-size:11px;margin-right:6px}
+  .segs .empty{background:none;border-style:dashed;color:#4f5768;font-size:12.5px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:4px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+  td code{background:#20262f;padding:1px 5px;border-radius:5px;font-size:12px;color:#b9c2d6}
+  .tag{font-size:11px;padding:2px 7px;border-radius:99px;border:1px solid}
+  .tag.y{color:#8ee6b8;border-color:rgba(62,207,142,.4);background:rgba(62,207,142,.08)}
+  .tag.n{color:#ffb4b6;border-color:rgba(255,93,99,.35);background:rgba(255,93,99,.08)}
+  .tag.p{color:#ffd79a;border-color:rgba(245,165,36,.35);background:rgba(245,165,36,.08)}
+  .foot{color:#4f5768;font-size:12px;margin-top:26px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>WorkBuddy <span>语音输入</span> · 参考实现</h1>
+    <p class="sub">单击开始录音 → 边说边出字（interim 实时显示）→ 再次单击结束并落字到输入框。</p>
+    <div class="chips">
+      <span class="chip"><i class="dot" id="dotCtx"></i><span id="chipCtx">安全上下文</span></span>
+      <span class="chip"><i class="dot" id="dotEng"></i><span id="chipEng">转译引擎</span></span>
+      <span class="chip"><i class="dot" id="dotPerm"></i><span id="chipPerm">麦克风权限</span></span>
+      <span class="chip"><i class="dot"></i><span id="chipUA">UA</span></span>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h2>对话输入区</h2>
+        <textarea id="target" placeholder="点一下麦克风，直接说话……"></textarea>
+        <div class="live" id="interim" aria-live="polite"></div>
+        <div class="controls">
+          <button class="mic" id="micBtn" data-phase="idle" aria-label="开始语音输入" aria-pressed="false">
+            <svg class="mic-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/>
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
+            </svg>
+            <svg class="stop-ico" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="7" y="7" width="10" height="10" rx="2"/>
+            </svg>
+          </button>
+          <div class="meta">
+            <div class="status"><span id="statusText">待机</span><span class="k" id="timer">00:00</span></div>
+            <div class="meter" id="meter"><i id="levelBar"></i></div>
+          </div>
+        </div>
+        <div class="banner" id="banner" role="alert">
+          <b id="bannerTitle"></b>
+          <div id="bannerText"></div>
+          <div class="acts" id="bannerActions"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:18px">
+        <h2>已确认片段（segments）</h2>
+        <ul class="segs" id="segs"><li class="empty">暂无。final 结果会逐段落入输入框。</li></ul>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>状态机</h2>
+        <ul class="phases" id="phases">
+          <li data-p="idle"><span class="idx">1</span>idle · 待机</li>
+          <li data-p="requesting"><span class="idx">2</span>requesting · 申请权限/建流</li>
+          <li data-p="recording"><span class="idx">3</span>recording · 录音 + 实时转译</li>
+          <li data-p="finalizing"><span class="idx">4</span>finalizing · 收尾 flush</li>
+          <li data-p="error"><span class="idx">5</span>error · 终态 + 修复引导</li>
+        </ul>
+      </div>
+      <div class="card" style="margin-top:18px">
+        <h2>事件日志</h2>
+        <ul class="log" id="log"></ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:18px">
+    <h2>浏览器 / 端侧能力矩阵</h2>
+    <table>
+      <thead><tr><th>环境</th><th>Web Speech 实时转译</th><th>MediaRecorder 降级</th><th>注意点</th></tr></thead>
+      <tbody>
+        <tr><td>Chrome / Edge（桌面 &amp; Android）</td><td><span class="tag y">支持</span></td><td><span class="tag y">支持</span></td><td>依赖联网（云端识别）；静音数秒后自动 <code>end</code>，需自动重启</td></tr>
+        <tr><td>Safari 14.1+（macOS / iOS）</td><td><span class="tag p">部分</span></td><td><span class="tag y">支持 mp4</span></td><td>需开启「Siri 与听写」；每次 start 须用户手势，不能无限自动重启</td></tr>
+        <tr><td>Firefox</td><td><span class="tag n">不支持</span></td><td><span class="tag y">支持</span></td><td>必须走服务端 ASR 降级链路</td></tr>
+        <tr><td>微信 / 企业微信 / 钉钉 内置 WebView</td><td><span class="tag n">通常不可用</span></td><td><span class="tag p">受限</span></td><td>麦克风权限常被宿主拦截，建议引导「在浏览器中打开」</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <p class="foot">核心逻辑在 <code>src/voice-input.js</code>，本页只负责渲染。用 <code>node src/asr-server.mjs</code> 起本地服务可完整体验降级链路。</p>
+</div>
+
+<script src="src/voice-input.js"></script>
+<script>
+(function () {
+  "use strict";
+  var $ = function (s) { return document.querySelector(s); };
+  var els = {
+    btn: $("#micBtn"), status: $("#statusText"), timer: $("#timer"),
+    meter: $("#meter"), level: $("#levelBar"), interim: $("#interim"),
+    target: $("#target"), banner: $("#banner"), bTitle: $("#bannerTitle"),
+    bText: $("#bannerText"), bActs: $("#bannerActions"),
+    segs: $("#segs"), log: $("#log"), phases: $("#phases"),
+    dotCtx: $("#dotCtx"), chipCtx: $("#chipCtx"),
+    dotEng: $("#dotEng"), chipEng: $("#chipEng"),
+    dotPerm: $("#dotPerm"), chipPerm: $("#chipPerm"),
+    chipUA: $("#chipUA")
+  };
+
+  var PHASE_TEXT = {
+    idle: "待机", requesting: "正在申请麦克风…", recording: "正在聆听",
+    finalizing: "正在整理文字…", error: "出错了"
+  };
+
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+
+  function log(msg) {
+    var li = document.createElement("li");
+    var t = new Date();
+    li.innerHTML = "<time>" + pad(t.getHours()) + ":" + pad(t.getMinutes()) + ":" + pad(t.getSeconds()) + "</time><span></span>";
+    li.lastChild.textContent = msg;
+    els.log.appendChild(li);
+    els.log.scrollTop = els.log.scrollHeight;
+  }
+
+  function setPhase(p) {
+    els.btn.dataset.phase = p;
+    els.btn.setAttribute("aria-pressed", p === "recording" ? "true" : "false");
+    els.btn.setAttribute("aria-label", p === "recording" ? "结束语音输入" : "开始语音输入");
+    els.meter.classList.toggle("rec", p === "recording");
+    els.status.textContent = PHASE_TEXT[p] || p;
+    Array.prototype.forEach.call(els.phases.children, function (li) {
+      li.classList.toggle("on", li.dataset.p === p);
+    });
+  }
+
+  function insertText(text) {
+    var el = els.target;
+    var start = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
+    var end = typeof el.selectionEnd === "number" ? el.selectionEnd : el.value.length;
+    el.value = el.value.slice(0, start) + text + el.value.slice(end);
+    var pos = start + text.length;
+    try { el.setSelectionRange(pos, pos); } catch (e) {}
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function renderSegments(segments) {
+    if (!segments || !segments.length) {
+      els.segs.innerHTML = '<li class="empty">暂无。final 结果会逐段落入输入框。</li>';
+      return;
+    }
+    els.segs.innerHTML = "";
+    segments.forEach(function (seg, i) {
+      var li = document.createElement("li");
+      var n = document.createElement("span");
+      n.className = "n";
+      n.textContent = "#" + (i + 1);
+      li.appendChild(n);
+      li.appendChild(document.createTextNode(seg.text));
+      els.segs.appendChild(li);
+    });
+    els.segs.scrollTop = els.segs.scrollHeight;
+  }
+
+  function hideBanner() { els.banner.className = "banner"; els.bActs.innerHTML = ""; }
+
+  function showBanner(kind, title, html, actions) {
+    els.banner.className = "banner show " + kind;
+    els.bTitle.textContent = title;
+    els.bText.innerHTML = html;
+    els.bActs.innerHTML = "";
+    (actions || []).forEach(function (a) {
+      var b = document.createElement("button");
+      b.textContent = a.label;
+      b.addEventListener("click", a.onClick);
+      els.bActs.appendChild(b);
+    });
+  }
+
+  /* ---------------- 绑定核心 ---------------- */
+  var vi = VoiceInput.create({
+    lang: "zh-CN",
+    // file:// 打开时没有同源后端，别去请求 /api/asr（会解析成本地路径必然失败）
+    asrEndpoint: location.protocol === "file:" ? "" : "/api/asr",
+    onPartial: function (t) { els.interim.textContent = t; },
+    onFinal: function (t, segments) {
+      insertText(t);
+      renderSegments(segments);
+      els.interim.textContent = "";
+      log("final(" + t.length + "字)：" + (t.length > 18 ? t.slice(0, 18) + "…" : t));
+    },
+    onState: function (s) {
+      setPhase(s.phase);
+      if (s.phase === "recording") log("会话开始，引擎=" + s.engineKind);
+      if (s.engineKind === "recorder" && s.phase === "recording") {
+        showBanner("info", "当前使用录音降级模式",
+          "本浏览器不支持实时语音识别，将先录音、结束后统一转译。");
+      }
+    },
+    onLevel: function (v) { els.level.style.transform = "scaleX(" + v.toFixed(3) + ")"; },
+    onError: function (e) {
+      log("error: " + e.code);
+      var acts = [];
+      if (e.retry) acts.push({ label: "重试", onClick: function () { hideBanner(); vi.start(); } });
+      showBanner(e.hard ? "err" : "warn", e.title, e.desc, acts);
+    },
+    onLog: function (m) { log(m); }
+  });
+
+  els.btn.addEventListener("click", function () { vi.toggle(); });
+
+  // 离开页面必须释放麦克风，否则录音指示灯可能一直亮着
+  window.addEventListener("pagehide", function () { vi.destroy(); });
+
+  /* ---------------- 计时 ---------------- */
+  setInterval(function () {
+    var st = vi.getState();
+    var s = Math.floor(st.elapsedMs / 1000);
+    els.timer.textContent = pad(Math.floor(s / 60)) + ":" + pad(s % 60);
+  }, 250);
+
+  /* ---------------- 环境自检 ---------------- */
+  (function envCheck() {
+    var sup = VoiceInput.getSupport();
+    els.dotCtx.className = "dot " + (sup.secureContext ? "ok" : "bad");
+    els.chipCtx.textContent = sup.secureContext ? "安全上下文" : "非安全上下文（麦克风不可用）";
+
+    els.dotEng.className = "dot " + (sup.realtime ? "ok" : (sup.canFallback ? "warn" : "bad"));
+    els.chipEng.textContent = sup.realtime ? "实时转译可用" : (sup.canFallback ? "仅录音降级" : "无可用引擎");
+    els.chipUA.textContent = sup.inAppWebView ? "内置 WebView" : "标准浏览器";
+
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: "microphone" }).then(function (st) {
+        var m = { granted: ["ok", "已授权"], prompt: ["warn", "待授权"], denied: ["bad", "已拒绝"] };
+        var v = m[st.state] || ["warn", st.state];
+        els.dotPerm.className = "dot " + v[0];
+        els.chipPerm.textContent = "麦克风：" + v[1];
+        st.onchange = function () {
+          var nv = m[st.state] || ["warn", st.state];
+          els.dotPerm.className = "dot " + nv[0];
+          els.chipPerm.textContent = "麦克风：" + nv[1];
+        };
+      }).catch(function () { els.chipPerm.textContent = "麦克风：无法预检"; });
+    } else {
+      els.chipPerm.textContent = "麦克风：无法预检";
+    }
+
+    if (!sup.secureContext) {
+      showBanner("err", "当前页面不是安全上下文", "麦克风需要 <code>https://</code> 或 <code>localhost</code>。请用本地 http 服务打开本页。");
+    } else if (sup.inAppWebView) {
+      showBanner("warn", "检测到内置浏览器", "微信 / 企业微信 / 钉钉 的 WebView 常会拦截麦克风权限，建议点右上角「在浏览器中打开」。");
+    } else if (!sup.any) {
+      showBanner("err", "当前浏览器不支持语音输入", "请升级浏览器，或改用 Chrome / Edge / Safari。");
+    }
+
+    log("环境自检：secure=" + sup.secureContext + " webSpeech=" + sup.hasWebSpeech +
+        " mediaRecorder=" + sup.hasMediaRecorder + " inApp=" + sup.inAppWebView);
+    setPhase("idle");
+  })();
+})();
+</script>
+</body>
+</html>
